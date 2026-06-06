@@ -28,16 +28,28 @@ def setup_database(csv_path: str, db_path: str = ":memory:") -> duckdb.DuckDBPyC
     if db_path != ":memory:":
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
 
-    conn = duckdb.connect(database=db_path)
-    # Rebuilding the table from CSV each run keeps the demo deterministic for learners.
-    conn.execute(
+    # Load the CSV into a temporary in-memory connection first (needs filesystem access).
+    # Then copy the data into the target connection which has external access disabled.
+    # This two-step approach means user-supplied SQL queries can never read arbitrary files.
+    loader = duckdb.connect(":memory:")
+    loader.execute(
         """
-        CREATE OR REPLACE TABLE sales AS
+        CREATE TABLE sales AS
         SELECT *
         FROM read_csv_auto(?, HEADER=TRUE)
         """,
         [str(csv_file)],
     )
+
+    # Open the target connection with external filesystem/network access disabled.
+    # Even if a malicious query slips through the guardrail checks, DuckDB will refuse
+    # to open files or make network requests on this connection.
+    conn = duckdb.connect(database=db_path, config={"enable_external_access": False})
+    sales_df = loader.execute("SELECT * FROM sales").df()
+    conn.register("sales_df", sales_df)
+    conn.execute("CREATE OR REPLACE TABLE sales AS SELECT * FROM sales_df")
+    conn.unregister("sales_df")
+    loader.close()
     return conn
 
 

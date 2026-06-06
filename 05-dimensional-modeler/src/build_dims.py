@@ -38,14 +38,20 @@ def build_dim_customer(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_dim_product(df: pd.DataFrame) -> pd.DataFrame:
-    """Build a deduplicated product dimension."""
+    """Build a deduplicated product dimension.
+
+    Note: unit_price is intentionally excluded from this dimension.
+    Prices can change over time (promotions, repricing), so storing any single
+    price on the dimension would be non-deterministic (first row wins) and
+    misleading for analysts. The per-order price is already captured as a
+    measure in fact_orders — that is the correct and authoritative place for it.
+    """
 
     product_columns = [
         "product_id",
         "product_name",
         "product_category",
         "product_subcategory",
-        "unit_price",
     ]
     dim_product = (
         df[product_columns]

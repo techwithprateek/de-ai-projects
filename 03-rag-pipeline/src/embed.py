@@ -34,11 +34,20 @@ def embed_chunks(chunks: list[dict], client, output_path: str | Path) -> pd.Data
     output_file.parent.mkdir(parents=True, exist_ok=True)
 
     records: list[dict] = []
+    failed: list[str] = []
     print(f'Generating embeddings for {len(chunks)} ticket chunks...')
     for chunk in tqdm(chunks, desc='Embedding tickets'):
         # We embed the full chunk text once during indexing so future queries can
         # reuse this vector instead of paying to re-embed the same ticket again.
-        vector = get_embedding(chunk['text'], client)
+        try:
+            vector = get_embedding(chunk['text'], client)
+        except Exception as exc:
+            # A single failed API call (rate limit, timeout, etc.) should not
+            # discard the embeddings already computed. We skip the bad chunk,
+            # log it, and continue — the caller can decide whether to retry.
+            print(f"\n⚠️  Skipping chunk {chunk['ticket_id']}: {exc}")
+            failed.append(chunk['ticket_id'])
+            continue
         records.append(
             {
                 'ticket_id': chunk['ticket_id'],
@@ -47,6 +56,12 @@ def embed_chunks(chunks: list[dict], client, output_path: str | Path) -> pd.Data
                 'embedding': json.dumps(vector),
             }
         )
+
+    if not records:
+        raise RuntimeError('All chunks failed to embed. No output written.')
+
+    if failed:
+        print(f"\n⚠️  {len(failed)} chunk(s) failed and were skipped: {failed}")
 
     embeddings_df = pd.DataFrame(records)
     embeddings_df.to_parquet(output_file, index=False)

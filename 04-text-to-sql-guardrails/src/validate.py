@@ -26,6 +26,27 @@ FORBIDDEN_KEYWORDS = (
     "revoke",
 )
 
+# DuckDB table-valued functions that read from the filesystem or network.
+# A SELECT query using these passes the read-only keyword check but can still
+# expose arbitrary files on the host machine (e.g. SELECT * FROM read_csv_auto('/etc/passwd')).
+# We block them explicitly as an additional layer of defence.
+FORBIDDEN_FUNCTIONS = (
+    "read_csv_auto",
+    "read_csv",
+    "read_parquet",
+    "read_json",
+    "read_json_auto",
+    "parquet_scan",
+    "csv_scan",
+    "glob",
+    "read_text",
+    "read_blob",
+    "httpfs",
+    "s3",
+    "azure",
+    "gcs",
+)
+
 
 def is_select_only(sql: str) -> bool:
     """Return True when the query appears to be read-only.
@@ -37,6 +58,10 @@ def is_select_only(sql: str) -> bool:
 
     We allow queries that start with SELECT or WITH because common table expressions are still
     read-only. Everything else is rejected.
+
+    We also block DuckDB filesystem table-valued functions (read_csv_auto, read_parquet, etc.)
+    because they produce valid SELECT-headed SQL that passes the keyword check but can still read
+    arbitrary files from the host machine.
     """
 
     # We normalize case first so the checks behave consistently regardless of model formatting.
@@ -47,6 +72,12 @@ def is_select_only(sql: str) -> bool:
     for keyword in FORBIDDEN_KEYWORDS:
         if re.search(rf"\b{keyword}\b", normalized):
             return False
+
+    # Block filesystem/network table-valued functions that bypass the keyword check.
+    for func in FORBIDDEN_FUNCTIONS:
+        if re.search(rf"\b{re.escape(func)}\s*\(", normalized):
+            return False
+
     return True
 
 
